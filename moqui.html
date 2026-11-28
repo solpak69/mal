@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>스테레오 모기 소리 방향 탐지기</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 18px;
+      gap: 14px;
+    }
+    h1 { font-size: 1.15rem; margin: 0; }
+    .sub { font-size: 0.82rem; color: #94a3b8; text-align: center; max-width: 540px; line-height: 1.4; }
+    .controls { display: flex; gap: 10px; }
+    button {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.stop { background: #dc2626; }
+    .card {
+      width: 100%;
+      max-width: 540px;
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .badge-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f172a;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+    .badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.78rem;
+      background: #334155;
+      color: #e2e8f0;
+    }
+    .badge.ok { background: #15803d; color: #dcfce7; }
+    .badge.warn { background: #b45309; color: #fef3c7; }
+
+    .radar {
+      position: relative;
+      width: 230px;
+      height: 130px;
+      margin: 4px auto 0;
+      border-radius: 130px 130px 0 0;
+      border: 2px solid #334155;
+      border-bottom: 2px solid #475569;
+      background: radial-gradient(circle at 50% 100%, rgba(34,197,94,0.16), rgba(15,23,42,0.95) 75%);
+      overflow: hidden;
+    }
+    .label-l, .label-r, .label-c {
+      position: absolute;
+      font-size: 0.75rem;
+      color: #94a3b8;
+      font-weight: 600;
+    }
+    .label-l { left: 10px; bottom: 6px; }
+    .label-r { right: 10px; bottom: 6px; }
+    .label-c { left: 50%; top: 8px; transform: translateX(-50%); }
+
+    .needle {
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      width: 4px;
+      height: 105px;
+      background: #22c55e;
+      border-radius: 4px;
+      transform-origin: 50% 100%;
+      transform: translateX(-50%) rotate(0deg);
+      transition: transform 0.08s linear;
+    }
+    .needle::after {
+      content: "";
+      position: absolute;
+      top: -6px;
+      left: -6px;
+      border-left: 8px solid transparent;
+      border-right: 8px solid transparent;
+      border-bottom: 12px solid #22c55e;
+    }
+
+    .bars {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.82rem;
+    }
+    .bar-row { display: flex; align-items: center; gap: 8px; }
+    .bar-row span:first-child { width: 52px; color: #cbd5e1; }
+    .bar-track {
+      flex: 1;
+      height: 10px;
+      background: #0f172a;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #38bdf8;
+      transition: width 0.06s linear;
+    }
+    .bar-fill.r { background: #a855f7; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .box {
+      background: #0f172a;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    .box-label { font-size: 0.75rem; color: #94a3b8; }
+    .box-val { font-size: 1rem; font-weight: 700; margin-top: 2px; }
+    canvas { width: 100%; height: 110px; background: #0f172a; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>스테레오 모기 소리 방향 탐지기</h1>
+  <p class="sub">
+    폰을 가로로 쥐면 상·하단 마이크가 좌·우 축이 됩니다. 250~1,000Hz 대역의 좌/우 채널 레벨 차이와 도달 시간 차(TDOA)를 함께 계산합니다.
+  </p>
+
+  <div class="controls">
+    <button id="startBtn">마이크 시작</button>
+    <button id="stopBtn" class="stop" disabled>정지</button>
+  </div>
+
+  <div class="card">
+    <div class="badge-row">
+      <span>오디오 입력 채널 상태</span>
+      <span id="chBadge" class="badge">대기 중</span>
+    </div>
+
+    <div class="radar">
+      <span class="label-l">L (-90°)</span>
+      <span class="label-c">정면 (0°)</span>
+      <span class="label-r">R (+90°)</span>
+      <div id="needle" class="needle"></div>
+    </div>
+
+    <div class="bars">
+      <div class="bar-row">
+        <span>CH1 (L)</span>
+        <div class="bar-track"><div id="barL" class="bar-fill"></div></div>
+        <span id="valL" style="width:38px; text-align:right;">0%</span>
+      </div>
+      <div class="bar-row">
+        <span>CH2 (R)</span>
+        <div class="bar-track"><div id="barR" class="bar-fill r"></div></div>
+        <span id="valR" style="width:38px; text-align:right;">0%</span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="box">
+        <div class="box-label">탐지 상태</div>
+        <div id="statusVal" class="box-val">대기 중</div>
+      </div>
+      <div class="box">
+        <div class="box-label">피크 주파수 (250~1000Hz)</div>
+        <div id="freqVal" class="box-val">- Hz</div>
+      </div>
+      <div class="box">
+        <div class="box-label">추정 방향각</div>
+        <div id="angleVal" class="box-val">0° (중앙)</div>
+      </div>
+      <div class="box">
+        <div class="box-label">L-R 지연 / 레벨차</div>
+        <div id="diffVal" class="box-val">0 smp / 0.0 dB</div>
+      </div>
+    </div>
+
+    <canvas id="specCanvas" width="480" height="110"></canvas>
+  </div>
+
+  <script>
+    let audioCtx, stream, source, splitter, analyserL, analyserR, rafId;
+    let channelCount = 1;
+    let smoothAngle = 0;
+
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const chBadge = document.getElementById('chBadge');
+    const needle = document.getElementById('needle');
+    const barL = document.getElementById('barL');
+    const barR = document.getElementById('barR');
+    const valL = document.getElementById('valL');
+    const valR = document.getElementById('valR');
+    const statusVal = document.getElementById('statusVal');
+    const freqVal = document.getElementById('freqVal');
+    const angleVal = document.getElementById('angleVal');
+    const diffVal = document.getElementById('diffVal');
+    const canvas = document.getElementById('specCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // 간단한 1차 대역통과(250~1000Hz 근사) 후 상호상관(Cross-Correlation)으로 샘플 지연 추정
+    function estimateLagSamples(timeL, timeR, maxLag) {
+      let bestLag = 0;
+      let bestCorr = -Infinity;
+      const len = timeL.length;
+
+      for (let lag = -maxLag; lag <= maxLag; lag++) {
+        let sum = 0;
+        for (let i = maxLag; i < len - maxLag; i++) {
+          sum += timeL[i] * timeR[i + lag];
+        }
+        if (sum > bestCorr) {
+          bestCorr = sum;
+          bestLag = lag;
+        }
+      }
+      return bestLag;
+    }
+
+    function loop() {
+      const binCount = analyserL.frequencyBinCount;
+      const freqL = new Uint8Array(binCount);
+      const freqR = new Uint8Array(binCount);
+      analyserL.getByteFrequencyData(freqL);
+      analyserR.getByteFrequencyData(freqR);
+
+      const nyquist = audioCtx.sampleRate / 2;
+      const binHz = nyquist / binCount;
+
+      let sumL = 0, sumR = 0, cnt = 0;
+      let peakMag = 0, peakHz = 0;
+
+      for (let i = 0; i < binCount; i++) {
+        const hz = i * binHz;
+        if (hz >= 250 && hz <= 1000) {
+          const w = (hz >= 400 && hz <= 800) ? 1.3 : 1.0;
+          sumL += freqL[i] * w;
+          sumR += freqR[i] * w;
+          cnt++;
+          const combined = (freqL[i] + freqR[i]) * 0.5;
+          if (combined > peakMag) {
+            peakMag = combined;
+            peakHz = hz;
+          }
+        }
+      }
+
+      const avgL = cnt ? (sumL / cnt) / 255 : 0;
+      const avgR = cnt ? (sumR / cnt) / 255 : 0;
+      const pctL = Math.min(100, Math.round(avgL * 200));
+      const pctR = Math.min(100, Math.round(avgR * 200));
+
+      barL.style.width = `${pctL}%`;
+      barR.style.width = `${pctR}%`;
+      valL.textContent = `${pctL}%`;
+      valR.textContent = `${pctR}%`;
+
+      const levelMax = Math.max(pctL, pctR);
+      const detected = levelMax >= 24 && peakHz >= 250 && peakHz <= 1000;
+
+      // 시간 도메인 파형으로 지연(TDOA) 계산 (마이크 간격 ~14cm 기준 48kHz에서 약 +-20 샘플 이내)
+      const timeL = new Float32Array(analyserL.fftSize);
+      const timeR = new Float32Array(analyserR.fftSize);
+      analyserL.getFloatTimeDomainData(timeL);
+      analyserR.getFloatTimeDomainData(timeR);
+
+      const maxLag = Math.max(12, Math.round((0.15 / 343) * audioCtx.sampleRate));
+      const lag = channelCount >= 2 ? estimateLagSamples(timeL, timeR, maxLag) : 0;
+
+      // 레벨 차이(ILD, dB)
+      const dbDiff = 20 * Math.log10((avgR + 1e-4) / (avgL + 1e-4));
+
+      let targetAngle = 0;
+      if (channelCount >= 2 && detected) {
+        // ILD 기반 각도(-90 ~ +90) + TDOA 보정 혼합
+        const ildAngle = Math.max(-90, Math.min(90, dbDiff * 9));
+        const tdoaAngle = Math.max(-90, Math.min(90, (lag / maxLag) * 90));
+        targetAngle = ildAngle * 0.7 + tdoaAngle * 0.3;
+      }
+
+      smoothAngle += (targetAngle - smoothAngle) * (detected ? 0.22 : 0.08);
+      needle.style.transform = `translateX(-50%) rotate(${smoothAngle.toFixed(1)}deg)`;
+      needle.style.background = detected ? '#4ade80' : '#64748b';
+
+      statusVal.textContent = detected ? '모기 대역 감지!' : '감시 중';
+      statusVal.style.color = detected ? '#4ade80' : '#e2e8f0';
+      freqVal.textContent = peakMag > 12 ? `${Math.round(peakHz)} Hz` : '- Hz';
+
+      const dirText = smoothAngle < -12 ? '왼쪽' : (smoothAngle > 12 ? '오른쪽' : '중앙');
+      angleVal.textContent = channelCount >= 2
+        ? `${Math.round(smoothAngle)}° (${dirText})`
+        : '모노 입력 (방향 불가)';
+      diffVal.textContent = `${lag} smp / ${dbDiff >= 0 ? '+' : ''}${dbDiff.toFixed(1)} dB`;
+
+      // 스펙트럼 그리기 (0 ~ 2000Hz)
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const maxHz = 2000;
+      const maxBin = Math.min(binCount - 1, Math.floor(maxHz / binHz));
+
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+      ctx.fillRect((250 / maxHz) * canvas.width, 0, ((1000 - 250) / maxHz) * canvas.width, canvas.height);
+
+      for (let i = 0; i <= maxBin; i++) {
+        const x = (i / maxBin) * canvas.width;
+        const mag = Math.max(freqL[i], freqR[i]);
+        const h = (mag / 255) * canvas.height;
+        const hz = i * binHz;
+        ctx.fillStyle = (hz >= 400 && hz <= 800) ? '#22c55e' : '#38bdf8';
+        ctx.fillRect(x, canvas.height - h, Math.max(2, canvas.width / maxBin - 1), h);
+      }
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener('click', async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: { ideal: 2 },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        const track = stream.getAudioTracks()[0];
+        const settings = track.getSettings();
+        channelCount = settings.channelCount || 1;
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        source = audioCtx.createMediaStreamSource(stream);
+        splitter = audioCtx.createChannelSplitter(2);
+
+        analyserL = audioCtx.createAnalyser();
+        analyserR = audioCtx.createAnalyser();
+        analyserL.fftSize = 2048;
+        analyserR.fftSize = 2048;
+        analyserL.smoothingTimeConstant = 0.55;
+        analyserR.smoothingTimeConstant = 0.55;
+
+        source.connect(splitter);
+        splitter.connect(analyserL, 0);
+        // 모노(1채널)인 경우 0번 채널을 R에도 연결해 오류 방지
+        splitter.connect(analyserR, source.channelCount >= 2 ? 1 : 0);
+
+        const actualCh = Math.max(channelCount, source.channelCount || 1);
+        channelCount = actualCh;
+
+        if (actualCh >= 2) {
+          chBadge.textContent = `스테레오 2채널 활성 (${audioCtx.sampleRate}Hz)`;
+          chBadge.className = 'badge ok';
+        } else {
+          chBadge.textContent = `모노 1채널만 열림 (기기/브라우저 제한)`;
+          chBadge.className = 'badge warn';
+        }
+
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        loop();
+      } catch (err) {
+        alert('마이크 시작 실패: ' + err.message);
+      }
+    });
+
+    stopBtn.addEventListener('click', () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (audioCtx) audioCtx.close();
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      chBadge.textContent = '중지됨';
+      chBadge.className = 'badge';
+      statusVal.textContent = '중지됨';
+      statusVal.style.color = '#94a3b8';
+    });
+  </script>
+</body>
+</html>
