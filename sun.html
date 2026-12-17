@@ -139,7 +139,8 @@
                 <!-- Simulating bot enter/leave controls for test -->
                 <div class="flex items-center space-x-2 text-xs">
                     <button id="toggleAutoSimBtn" onclick="toggleAutoSimulation()" class="px-3 py-1.5 rounded-lg border border-zen-500/50 bg-zen-900/50 hover:bg-zen-800 text-zen-200 transition">
-                        <i class="fa-solid fa-robot mr-1"></i> 자동 입장/퇴장: <span id="simStatusText" class="text-emerald-400 font-medium">켜짐</span>
+                        <span id="connStatus" class="px-2 py-1 rounded-lg bg-black/30 text-gray-300">연결 확인 중</span>
+                    <i class="fa-solid fa-robot mr-1"></i> 자동 입장/퇴장: <span id="simStatusText" class="text-emerald-400 font-medium">켜짐</span>
                     </button>
                     <button onclick="addSimulatedUser()" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-gray-200 transition" title="가상 멤버 추가">
                         <i class="fa-solid fa-user-plus"></i>
@@ -335,8 +336,31 @@
         </div>
     </footer>
 
+    <!-- Firebase (실시간 입장/퇴장) -->
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
     <!-- Audio & Logic Scripts -->
     <script>
+        /* ====================================================
+         * Firebase 설정값 — 프로젝트를 만든 뒤 여기에 넣으면
+         * 가상 멤버 대신 실제 사람들이 입장/퇴장합니다.
+         * 설정값은 비밀번호가 아닌 공개 값입니다.
+         * ==================================================== */
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAHMwDu6LJq4dG7X2-exiMJkuaZWqqPhm0",
+            authDomain: "sun-app-2101d.firebaseapp.com",
+            databaseURL: "https://sun-app-2101d-default-rtdb.firebaseio.com",
+            projectId: "sun-app-2101d",
+            storageBucket: "sun-app-2101d.firebasestorage.app",
+            messagingSenderId: "354140089290",
+            appId: "1:354140089290:web:74a5cc30d1bf6b34b0fd33"
+        };
+        const REAL_MODE = !FIREBASE_CONFIG.apiKey.startsWith('여기에');
+        let db = null, myRef = null, firstLoad = true;
+        const myUid = 'u_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        function escapeHtml(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
         /* ----------------------------------------------------
          * 1. STATE & CONSTANTS
          * ---------------------------------------------------- */
@@ -361,21 +385,50 @@
          * 2. INITIALIZATION & AVATAR CIRCLE RENDERING
          * ---------------------------------------------------- */
         window.addEventListener('load', () => {
-            // Seed initial 3 simulated participants
-            addBotParticipant('지은', '🧘‍♀️');
-            addBotParticipant('민준', '🧘‍♂️');
-            addBotParticipant('서연', '🧘');
-
-            // Default auto user enter
-            toggleUserEntry();
-
-            // Start Bot simulation loop
-            startAutoSimulation();
-
-            // Render UI
-            renderSeats();
-            logActivity("명상원 수련실이 개장되었습니다.");
+            const status = document.getElementById('connStatus');
+            if (REAL_MODE) {
+                // 실제 모드: 가상 멤버 없이 Firebase에 있는 사람들만 표시
+                isAutoSimActive = false;
+                document.getElementById('simStatusText').innerText = '꺼짐(실제 모드)';
+                firebase.initializeApp(FIREBASE_CONFIG);
+                db = firebase.database();
+                const roomRef = db.ref('rooms/room1/participants');
+                roomRef.on('value', snap => {
+                    const val = snap.val() || {};
+                    participants = Object.entries(val)
+                        .sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0))
+                        .slice(0, MAX_SEATS)
+                        .map(([id,p])=>({id, name:p.name||'명상가', avatar:p.avatar||'🧘', isMe:id===myUid}));
+                    if (!participants.some(p=>p.isMe) && isUserEntered) setEntryUI(false);
+                    renderSeats();
+                    if (firstLoad) { firstLoad=false; logActivity("명상원 수련실이 개장되었습니다."); }
+                });
+                roomRef.on('child_added', snap => { if(!firstLoad && snap.key!==myUid) logActivity(`🧘 <strong>${escapeHtml(snap.val().name||'명상가')}</strong> 님이 수련실에 입장하셨습니다.`); });
+                roomRef.on('child_removed', snap => { if(snap.key!==myUid) logActivity(`🍃 <strong>${escapeHtml(snap.val().name||'명상가')}</strong> 님이 명상을 마치고 퇴장하셨습니다.`); });
+                db.ref('.info/connected').on('value', snap => {
+                    status.innerText = snap.val() ? '🟢 실제 연결됨' : '🔴 연결 끊김';
+                });
+                renderSeats();
+            } else {
+                status.innerText = '🟡 가상 모드 (설정값 대기 중)';
+                addBotParticipant('지은', '🧘‍♀️');
+                addBotParticipant('민준', '🧘‍♂️');
+                addBotParticipant('서연', '🧘');
+                toggleUserEntry();
+                startAutoSimulation();
+                renderSeats();
+                logActivity("명상원 수련실이 개장되었습니다.");
+            }
         });
+
+        function setEntryUI(entered) {
+            isUserEntered = entered;
+            const btn = document.getElementById('entryBtn');
+            document.getElementById('entryBtnText').innerText = entered ? "수련실 퇴장하기" : "수련실 입장하기";
+            btn.className = "w-full py-2.5 px-4 rounded-xl font-medium text-sm shadow-md transition-all duration-300 text-white flex items-center justify-center gap-2 " + (entered ? "bg-rose-700 hover:bg-rose-600" : "bg-emerald-600 hover:bg-emerald-500");
+            document.getElementById('userNameInput').disabled = entered;
+            document.getElementById('userAvatarSelect').disabled = entered;
+        }
 
         function renderSeats() {
             const container = document.getElementById('avatarCircle');
@@ -404,7 +457,7 @@
                             <!-- Avatar Circle -->
                             <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-xl sm:text-2xl shadow-lg border backdrop-blur-md transition-transform duration-300 group-hover:scale-110 
                                 ${isMe ? 'bg-emerald-900/60 border-emerald-400 ring-2 ring-emerald-400/50 shadow-emerald-500/20' : 'bg-zen-900/60 border-zen-300/30 text-sand-100'}">
-                                <span>${participant.avatar}</span>
+                                <span>${escapeHtml(participant.avatar)}</span>
                                 
                                 ${isMe ? `<span class="absolute -top-1 -right-1 bg-emerald-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full border border-emerald-300">나</span>` : ''}
                             </div>
@@ -412,7 +465,7 @@
                             <!-- Name Badge -->
                             <div class="mt-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border backdrop-blur-sm whitespace-nowrap
                                 ${isMe ? 'bg-emerald-900/80 border-emerald-400/50 text-emerald-200' : 'bg-black/60 border-white/10 text-gray-300'}">
-                                ${participant.name}
+                                ${escapeHtml(participant.name)}
                             </div>
                         </div>
                     `;
@@ -443,6 +496,23 @@
             const avatarSelect = document.getElementById('userAvatarSelect');
             const btn = document.getElementById('entryBtn');
             const btnText = document.getElementById('entryBtnText');
+
+            if (REAL_MODE) {
+                if (!isUserEntered) {
+                    if (participants.length >= MAX_SEATS) { alert('현재 수련실(10명)이 가득 찼습니다. 잠시 후 다시 시도해 주세요.'); return; }
+                    const userName = nameInput.value.trim() || '나';
+                    myRef = db.ref('rooms/room1/participants/' + myUid);
+                    myRef.onDisconnect().remove();   // 창을 닫아도 자동 퇴장
+                    myRef.set({ name: userName, avatar: avatarSelect.value, joinedAt: firebase.database.ServerValue.TIMESTAMP });
+                    setEntryUI(true);
+                    logActivity(`✨ <strong>${escapeHtml(userName)}</strong>(나) 님이 명상실에 입장하셨습니다.`);
+                } else {
+                    if (myRef) { myRef.onDisconnect().cancel(); myRef.remove(); myRef = null; }
+                    setEntryUI(false);
+                    logActivity(`👋 <strong>내 아바타</strong>가 수련실에서 퇴장했습니다.`);
+                }
+                return;
+            }
 
             if (!isUserEntered) {
                 // Try Join
@@ -495,7 +565,7 @@
         }
 
         function addSimulatedUser() {
-            if (participants.length >= MAX_SEATS) return;
+            if (REAL_MODE || participants.length >= MAX_SEATS) return;
 
             const randomName = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
             const randomAvatar = BOT_AVATARS[Math.floor(Math.random() * BOT_AVATARS.length)];
@@ -525,6 +595,7 @@
         }
 
         function removeSimulatedUser() {
+            if (REAL_MODE) return;
             // Remove random non-user participant
             const botIndices = participants.map((p, idx) => p.isMe ? -1 : idx).filter(idx => idx !== -1);
             if (botIndices.length === 0) return;
