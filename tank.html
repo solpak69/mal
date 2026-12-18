@@ -12,6 +12,8 @@ h2{color:#e6c27a;margin:8px 0}
 .cell{position:relative}.known{position:absolute;top:0;right:2px;font-size:12px;font-weight:bold;color:#ffd75e;line-height:1}.known.gone{color:#8a94a0;text-decoration:line-through}
 button{padding:10px 14px;border:0;border-radius:8px;background:#c59b47;color:#fff;font-weight:bold;cursor:pointer;margin:4px}
 button:disabled{background:#555;cursor:default}
+button.diff{background:#3a4552}
+button.diff.sel{background:#c59b47;outline:2px solid #fff}
 #msg{min-height:24px;margin:10px;line-height:1.5}
 #status{color:#cbd6e2;font-size:14px;margin:4px}
 #log{max-width:760px;margin:14px auto;text-align:left;background:#161c22;border:1px solid #3a4552;border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.7;max-height:220px;overflow-y:auto}
@@ -26,17 +28,25 @@ button:disabled{background:#555;cursor:default}
 <button onclick="resetGame()">처음부터</button>
 </div>
 <div>
+컴퓨터 난이도
+<button class="diff" id="diff-easy" onclick="setDifficulty('easy')">쉬움</button><button class="diff sel" id="diff-normal" onclick="setDifficulty('normal')">보통</button><button class="diff" id="diff-hard" onclick="setDifficulty('hard')">어려움</button>
+</div>
+<div>
 <button onclick="setAction('move')">탱크 이동</button><button onclick="setAction('fire')">미사일 발사</button>
 </div>
 <div class="boards">
 <div><h3>판</h3><div class="board" id="my"></div></div>
 </div>
-<div id="status2" style="color:#cbd6e2;font-size:13px">내 판 오른쪽 위 글자 = 알아낸 상대 위치 · M 미사일 · t 탱크 · m 지뢰 (회색 줄 = 이미 파괴·발사됨)</div>
+<div id="status2" style="color:#cbd6e2;font-size:13px">판 오른쪽 위 글자 = 알아낸 상대 위치 · M 미사일 · t 탱크 · m 지뢰 (회색 줄 = 이미 파괴·발사됨)</div>
 <div id="log"><b>이동·발사 기록</b><div id="logList">아직 기록이 없어요.</div></div>
 <script>
 const N=10,ICON={tank:'🛡️',missile:'🚀',mine:'💣'},NAME={tank:'탱크',missile:'미사일',mine:'지뢰'};
+const DIFFNAME={easy:'쉬움',normal:'보통',hard:'어려움'};
 let mode='tank',action='move',started=false,busy=false,selected=null,selectedMissile=null;
+let difficulty='normal';
 let mine={},enemy={},myShots={},known={},knownGone={};
+// 컴퓨터 AI의 기억: 숨은 배치는 보지 않고, 공개된 이동·발사 좌표와 확인된 결과만 기록한다.
+let aiKnownTanks={},aiSafe={},aiPlayerTanks=5,aiPlayerMissiles=3,aiPlayerMines=10;
 const MARK={tank:'t',missile:'M',mine:'m'};
 function key(x,y){return x+','+y}
 function coord(k){const [x,y]=k.split(',').map(Number);return 'ABCDEFGHIJ'[x]+(y+1)}
@@ -45,6 +55,12 @@ function alive(o){return Object.values(o).filter(v=>v!=='mine').length}
 function msg(t){document.getElementById('msg').textContent=t}
 let logLines=[];
 function log(t){logLines.unshift(t);document.getElementById('logList').innerHTML=logLines.slice(0,40).map(x=>'· '+x).join('<br>');msg(t)}
+function setDifficulty(d){
+ difficulty=d;
+ for(const v of ['easy','normal','hard'])document.getElementById('diff-'+v).classList.toggle('sel',v===d);
+ if(!started)msg('컴퓨터 난이도: '+DIFFNAME[d]+'. 배치하고 게임 시작을 누르세요.');
+ render();
+}
 function setAction(a){
  action=a;selected=null;selectedMissile=null;
  if(started)msg(a==='move'?'이동할 내 탱크를 누르세요.':'발사할 내 미사일을 먼저 누르고, 판에서 맞힐 칸을 누르세요.');
@@ -52,26 +68,23 @@ function setAction(a){
 }
 function render(){
  const my=document.getElementById('my');my.innerHTML='';
- for(const board of [my]){
-  const corner=document.createElement('div');corner.className='coord';board.appendChild(corner);
-  for(let x=0;x<N;x++){const h=document.createElement('div');h.className='coord';h.textContent='ABCDEFGHIJ'[x];board.appendChild(h)}
- }
+ const corner=document.createElement('div');corner.className='coord';my.appendChild(corner);
+ for(let x=0;x<N;x++){const h=document.createElement('div');h.className='coord';h.textContent='ABCDEFGHIJ'[x];my.appendChild(h)}
  for(let y=0;y<N;y++){
-  for(const board of [my]){const h=document.createElement('div');h.className='coord';h.textContent=y+1;board.appendChild(h);
-   for(let x=0;x<N;x++){
-    const k=key(x,y),c=document.createElement('div');c.className='cell';c.title=coord(k);
-    if(mine[k])c.textContent=ICON[mine[k]];
-    else if(myShots[k]){c.textContent=myShots[k]==='hit'?'💥':'·';c.classList.add(myShots[k])}
-    if(known[k]){const b=document.createElement('span');b.className='known'+(knownGone[k]?' gone':'');b.textContent=known[k];c.appendChild(b)}
-    if(selected===k||selectedMissile===k)c.classList.add('sel');
-    c.onclick=()=>{if(started&&selectedMissile)enemyClick(x,y);else myClick(x,y)};
-    board.appendChild(c);
-   }
+  const h=document.createElement('div');h.className='coord';h.textContent=y+1;my.appendChild(h);
+  for(let x=0;x<N;x++){
+   const k=key(x,y),c=document.createElement('div');c.className='cell';c.title=coord(k);
+   if(mine[k])c.textContent=ICON[mine[k]];
+   else if(myShots[k]){c.textContent=myShots[k]==='hit'?'💥':'·';c.classList.add(myShots[k])}
+   if(known[k]){const b=document.createElement('span');b.className='known'+(knownGone[k]?' gone':'');b.textContent=known[k];c.appendChild(b)}
+   if(selected===k||selectedMissile===k)c.classList.add('sel');
+   c.onclick=()=>{if(started&&selectedMissile)enemyClick(x,y);else myClick(x,y)};
+   my.appendChild(c);
   }
  }
  document.getElementById('status').textContent=started?
-  '내 탱크 '+count(mine,'tank')+' · 내 미사일 '+count(mine,'missile')+' · 상대 탱크·미사일 남은 수 '+alive(enemy):
-  '배치: 탱크 '+count(mine,'tank')+'/5 · 미사일 '+count(mine,'missile')+'/3 · 지뢰 '+count(mine,'mine')+'/10';
+  '내 탱크 '+count(mine,'tank')+' · 내 미사일 '+count(mine,'missile')+' · 상대 탱크·미사일 남은 수 '+alive(enemy)+' · 컴퓨터 '+DIFFNAME[difficulty]:
+  '배치: 탱크 '+count(mine,'tank')+'/5 · 미사일 '+count(mine,'missile')+'/3 · 지뢰 '+count(mine,'mine')+'/10 · 컴퓨터 '+DIFFNAME[difficulty];
  for(const id of ['bTank','bMissile','bMine','bAuto','bStart'])document.getElementById(id).disabled=started;
 }
 function myClick(x,y){
@@ -101,10 +114,11 @@ function myClick(x,y){
  if(x!==sx&&y!==sy){msg('상하좌우로만 움직일 수 있어요');return}
  if(mine[k]){msg('내 유닛이 있는 칸이에요');return}
  const from=selected;delete mine[selected];selected=null;
+ delete aiKnownTanks[from];
  const hit=enemy[k];
- if(hit==='mine'){known[k]='m';knownGone[k]=true;log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 상대 지뢰를 밟아 파괴됐어요! (미사일 공격 아님)');delete enemy[k];myShots[k]='hit'}
- else if(hit){known[k]=MARK[hit];knownGone[k]=true;log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 상대 '+NAME[hit]+' 파괴!');delete enemy[k];mine[k]='tank';myShots[k]='hit'}
- else{log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동');mine[k]='tank'}
+ if(hit==='mine'){known[k]='m';knownGone[k]=true;log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 상대 지뢰를 밟아 파괴됐어요! (미사일 공격 아님)');delete enemy[k];myShots[k]='hit';aiPlayerTanks--;aiSafe[k]=true}
+ else if(hit){known[k]=MARK[hit];knownGone[k]=true;log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 상대 '+NAME[hit]+' 파괴!');delete enemy[k];mine[k]='tank';myShots[k]='hit';aiKnownTanks[k]=true;delete aiSafe[k]}
+ else{log('내 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동');mine[k]='tank';aiKnownTanks[k]=true;delete aiSafe[k]}
  endMyTurn();
 }
 function enemyClick(x,y){
@@ -112,8 +126,9 @@ function enemyClick(x,y){
  if(!selectedMissile){msg('먼저 내 판에서 발사할 미사일을 누르세요.');return}
  const k=key(x,y),from=selectedMissile;
  delete mine[selectedMissile];selectedMissile=null;
+ aiPlayerMissiles--;
  const hit=enemy[k];
- if(hit&&hit!=='mine'){known[k]=MARK[hit];knownGone[k]=true;log('내 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 명중! 상대 '+NAME[hit]+' 파괴');delete enemy[k];myShots[k]='hit'}
+ if(hit){known[k]=MARK[hit];knownGone[k]=true;log('내 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 명중! 상대 '+NAME[hit]+' 파괴');delete enemy[k];myShots[k]='hit'}
  else{log('내 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 빗나갔어요');myShots[k]='miss'}
  endMyTurn();
 }
@@ -122,32 +137,94 @@ function endMyTurn(){
  if(checkWin())return;
  busy=true;setTimeout(()=>{busy=false;enemyTurn()},600);
 }
+function enemyKeys(t){return Object.keys(enemy).filter(k=>enemy[k]===t)}
+function aiForgetPlayerUnit(k,t){
+ if(t==='tank'){delete aiKnownTanks[k];aiPlayerTanks--}
+ else if(t==='missile')aiPlayerMissiles--;
+ else if(t==='mine')aiPlayerMines--;
+}
+function enemyFire(from,k){
+ known[from]='M';knownGone[from]=true;delete enemy[from];
+ const hit=mine[k];
+ if(hit){log('상대 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 명중! 내 '+NAME[hit]+' 파괴 (미사일 공격)');delete mine[k];aiForgetPlayerUnit(k,hit)}
+ else log('상대 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 빗나갔어요');
+ aiSafe[k]=true;
+}
+function enemyMove(from,k){
+ delete enemy[from];known[from]='t';knownGone[from]=true;
+ const hit=mine[k];
+ if(hit==='mine'){known[k]='t';knownGone[k]=true;log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 내 지뢰를 밟고 파괴됐어요!');delete mine[k];aiPlayerMines--;aiSafe[k]=true}
+ else if(hit){known[k]='t';delete knownGone[k];log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 내 '+NAME[hit]+' 파괴 (상대 탱크 공격)');delete mine[k];aiForgetPlayerUnit(k,hit);enemy[k]='tank';aiSafe[k]=true}
+ else{known[k]='t';delete knownGone[k];log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동');enemy[k]='tank';aiSafe[k]=true}
+}
+function randomEnemyAction(){
+ const missiles=enemyKeys('missile'),tanks=enemyKeys('tank');
+ if(missiles.length&&(!tanks.length||Math.random()<0.25)){
+  enemyFire(missiles[Math.floor(Math.random()*missiles.length)],key(Math.floor(Math.random()*N),Math.floor(Math.random()*N)));
+  return;
+ }
+ for(let tries=0;tries<100;tries++){
+  if(!tanks.length)break;
+  const from=tanks[Math.floor(Math.random()*tanks.length)];
+  const [x,y]=from.split(',').map(Number);
+  const horiz=Math.random()<0.5;
+  const k=key(horiz?Math.floor(Math.random()*N):x,horiz?y:Math.floor(Math.random()*N));
+  if(k===from||enemy[k])continue;
+  enemyMove(from,k);return;
+ }
+ if(missiles.length)enemyFire(missiles[0],key(Math.floor(Math.random()*N),Math.floor(Math.random()*N)));
+}
+function smartEnemyAction(){
+ const missiles=enemyKeys('missile'),tanks=enemyKeys('tank');
+ const knownT=Object.keys(aiKnownTanks);
+ // 보통 난이도는 가끔 실수한다.
+ if(difficulty==='normal'&&Math.random()<0.25){randomEnemyAction();return}
+ // 1) 위치를 아는 내 탱크는 미사일로 맞힌다. 미사일은 아껴 두었다가 이때 쓴다.
+ if(missiles.length&&knownT.length){enemyFire(missiles[0],knownT[0]);return}
+ // 2) 미사일이 없으면 같은 줄의 탱크로 덮친다.
+ for(const k of knownT){
+  if(enemy[k])continue;
+  const [tx,ty]=k.split(',').map(Number);
+  const attacker=tanks.find(f=>{const [x,y]=f.split(',').map(Number);return x===tx||y===ty});
+  if(attacker&&(aiPlayerMissiles===0||tanks.length>=aiPlayerTanks||difficulty==='normal')){enemyMove(attacker,k);return}
+ }
+ // 3) 아직 확인하지 못한 칸의 확률을 따져서 사냥 이동과 맹목 발사를 비교한다.
+ const unknown=[];
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){const k=key(x,y);if(!aiSafe[k]&&!aiKnownTanks[k])unknown.push(k)}
+ const uc=Math.max(1,unknown.length);
+ const pMine=aiPlayerMines/uc;
+ const pTarget=(aiPlayerMissiles+Math.max(0,aiPlayerTanks-knownT.length))/uc;
+ const reveal=aiPlayerMissiles>0?(difficulty==='hard'?0.35:0.2):0;
+ let best=null,bestScore=-Infinity;
+ for(const from of tanks){
+  const [x,y]=from.split(',').map(Number);
+  for(let i=0;i<N;i++){
+   for(const k of [key(i,y),key(x,i)]){
+    if(k===from||enemy[k])continue;
+    const [dx,dy]=k.split(',').map(Number);
+    let score=(aiSafe[k]?-0.15:pTarget-pMine)-reveal+Math.random()*0.05;
+    // 아는 내 탱크와 같은 줄로 가면 다음 턴에 덮칠 수 있다.
+    if(knownT.some(t=>{const [tx,ty]=t.split(',').map(Number);return tx===dx||ty===dy}))score+=0.25;
+    // 그 줄·칸에 아직 확인할 칸이 많을수록 좋다.
+    score+=unknown.filter(u=>{const [ux,uy]=u.split(',').map(Number);return ux===dx||uy===dy}).length*0.004;
+    if(score>bestScore){bestScore=score;best={from,k}}
+   }
+  }
+ }
+ const holdValue=aiPlayerTanks>0?(difficulty==='hard'?0.55:0.35):0.1;
+ const blindScore=missiles.length?pTarget+pMine*0.5-holdValue:-Infinity;
+ if(best&&bestScore>=blindScore){enemyMove(best.from,best.k);return}
+ if(missiles.length){
+  const target=unknown.length?unknown[Math.floor(Math.random()*unknown.length)]:key(Math.floor(Math.random()*N),Math.floor(Math.random()*N));
+  enemyFire(missiles[0],target);return;
+ }
+ if(best){enemyMove(best.from,best.k);return}
+ randomEnemyAction();
+}
 function enemyTurn(){
  if(!started||checkWin())return;
- const enemyMissiles=Object.keys(enemy).filter(k=>enemy[k]==='missile');
- const enemyTanks=Object.keys(enemy).filter(k=>enemy[k]==='tank');
- if(enemyMissiles.length&&(!enemyTanks.length||Math.random()<0.25)){
-  const from=enemyMissiles[Math.floor(Math.random()*enemyMissiles.length)];
-  known[from]='M';knownGone[from]=true;delete enemy[from];
-  const k=key(Math.floor(Math.random()*N),Math.floor(Math.random()*N));
-  if(mine[k]&&mine[k]!=='mine'){log('상대 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 명중! 내 '+NAME[mine[k]]+' 파괴 (미사일 공격)');delete mine[k]}
-  else log('상대 미사일 '+coord(from)+'에서 '+coord(k)+'로 발사, 빗나갔어요');
- }else if(enemyTanks.length){
-  let moved=false;
-  for(let tries=0;tries<100&&!moved;tries++){
-   const from=enemyTanks[Math.floor(Math.random()*enemyTanks.length)];
-   const [x,y]=from.split(',').map(Number);
-   const horiz=Math.random()<0.5;
-   const nx=horiz?Math.floor(Math.random()*N):x,ny=horiz?y:Math.floor(Math.random()*N);
-   const k=key(nx,ny);
-   if(k===from||enemy[k])continue;
-   delete enemy[from];known[from]='t';knownGone[from]=true;known[k]='t';delete knownGone[k];moved=true;
-   if(mine[k]==='mine'){knownGone[k]=true;log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 내 지뢰를 밟고 파괴됐어요!');delete mine[k]}
-   else if(mine[k]){log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동, 내 '+NAME[mine[k]]+' 파괴 (상대 탱크 공격)');delete mine[k];enemy[k]='tank'}
-   else{log('상대 탱크 '+coord(from)+'에서 '+coord(k)+'로 이동');enemy[k]='tank'}
-  }
-  if(!moved)msg('상대 탱크가 움직일 칸이 없어요');
- }
+ if(difficulty==='easy')randomEnemyAction();
+ else smartEnemyAction();
  render();checkWin();
 }
 function checkWin(){
@@ -160,17 +237,21 @@ function placeRandom(board){
  for(const [t,c] of [['tank',5],['missile',3],['mine',10]])
   while(count(board,t)<c){const k=key(Math.floor(Math.random()*N),Math.floor(Math.random()*N));if(!board[k])board[k]=t}
 }
+function resetAiMemory(){aiKnownTanks={};aiSafe={};aiPlayerTanks=5;aiPlayerMissiles=3;aiPlayerMines=10}
 function autoPlace(){if(started)return;mine={};placeRandom(mine);render()}
 function startGame(){
  if(started)return;
  if(count(mine,'tank')!==5||count(mine,'missile')!==3||count(mine,'mine')!==10){msg('탱크 5, 미사일 3, 지뢰 10을 다 배치하세요');return}
  enemy={};myShots={};known={};knownGone={};selected=null;selectedMissile=null;busy=false;action='move';
+ resetAiMemory();
  placeRandom(enemy);started=true;
- msg('게임 시작! 탱크를 눌러 선택하고 상하좌우 칸을 누르거나, 미사일 발사를 고르고 내 미사일과 상대 판을 차례로 누르세요');
+ msg('게임 시작! 탱크를 눌러 선택하고 상하좌우 칸을 누르거나, 내 미사일을 누르고 맞힐 칸을 누르세요');
  render();
 }
 function resetGame(){
- mine={};enemy={};myShots={};known={};knownGone={};started=false;busy=false;selected=null;selectedMissile=null;action='move';mode='tank';logLines=[];document.getElementById('logList').textContent='아직 기록이 없어요.';
+ mine={};enemy={};myShots={};known={};knownGone={};started=false;busy=false;selected=null;selectedMissile=null;action='move';mode='tank';logLines=[];
+ resetAiMemory();
+ document.getElementById('logList').textContent='아직 기록이 없어요.';
  msg('내 판에 탱크 5, 미사일 3, 지뢰 10을 배치하세요. 아래 버튼으로 종류를 고르고 칸을 누르세요.');
  render();
 }
