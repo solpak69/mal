@@ -212,8 +212,16 @@
             <button class="mode-btn active" onclick="setGameMode('pvp')">🎮 PvP</button>
             <button class="mode-btn" onclick="setGameMode('ai')">🤖 AI (빨강 - 한)</button>
             <button class="mode-btn" onclick="setGameMode('ai_blue')">🤖 AI (파랑 - 초)</button>
+            <button class="mode-btn" onclick="setGameMode('online')">🌐 온라인 대전</button>
         </div>
         
+        <div id="onlinePanel" style="display:none;text-align:center;margin:10px 0">
+            <button onclick="createRoom()">방 만들기 (한·빨강)</button>
+            <input id="roomCode" inputmode="numeric" maxlength="6" placeholder="방 코드 6자리" style="width:130px;padding:8px;font-size:16px">
+            <button onclick="joinRoom()">접속 (초·파랑)</button>
+            <button onclick="leaveRoom()">나가기</button>
+            <div id="onlineStatus" style="margin-top:8px;font-weight:bold">방을 만들거나 코드로 접속하세요</div>
+        </div>
         <div class="game-wrapper">
             <div class="board-section">
                 <canvas id="boardCanvas"></canvas>
@@ -265,7 +273,72 @@
         </div>
     </div>
 
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
     <script>
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAHMwDu6LJq4dG7X2-exiMJkuaZWqqPhm0",
+            authDomain: "sun-app-2101d.firebaseapp.com",
+            databaseURL: "https://sun-app-2101d-default-rtdb.firebaseio.com",
+            projectId: "sun-app-2101d",
+            storageBucket: "sun-app-2101d.firebasestorage.app",
+            messagingSenderId: "354140089290",
+            appId: "1:354140089290:web:74a5cc30d1bf6b34b0fd33"
+        };
+        firebase.initializeApp(FIREBASE_CONFIG);
+        const db = firebase.database();
+        const myUid = 'u_' + Math.random().toString(36).slice(2,10) + Date.now().toString(36);
+        let roomRef=null, roomCode='', myColor=null, lastSeq=0, applyingRemote=false;
+        function onlineStatus(t){ document.getElementById('onlineStatus').textContent=t; }
+        function pushState(){
+            if(!roomRef || applyingRemote) return;
+            lastSeq++;
+            roomRef.child('state').set({seq:lastSeq, by:myUid,
+              board:gameState.board.map(r=>r.join('')).join('/'),
+              turn:gameState.turn, moves:gameState.moves, isGameOver:gameState.isGameOver});
+        }
+        function watchRoom(){
+            roomRef.on('value', snap=>{
+                const v=snap.val(); if(!v) return;
+                const opp = myColor==='red' ? v.guest : v.host;
+                onlineStatus('방 코드 '+roomCode+' · 나는 '+(myColor==='red'?'한(빨강)':'초(파랑)')+(opp?' · 상대 접속됨':' · 상대 기다리는 중'));
+                const st=v.state;
+                if(st && st.by!==myUid && st.seq>lastSeq){
+                    lastSeq=st.seq; applyingRemote=true;
+                    gameState.board=st.board.split('/').map(r=>r.split(''));
+                    gameState.turn=st.turn; gameState.moves=st.moves||[];
+                    gameState.isGameOver=!!st.isGameOver;
+                    gameState.selectedPos=null; gameState.validMoves=[];
+                    drawBoard(); updateInfo(); applyingRemote=false;
+                }
+            });
+        }
+        function createRoom(){
+            leaveRoom(true); roomCode=String(Math.floor(100000+Math.random()*900000));
+            myColor='red'; lastSeq=0; initBoard(); drawBoard(); updateInfo();
+            roomRef=db.ref('janggiRooms/'+roomCode);
+            roomRef.set({host:myUid, guest:null, createdAt:firebase.database.ServerValue.TIMESTAMP});
+            roomRef.child('host').onDisconnect().remove();
+            document.getElementById('roomCode').value=roomCode;
+            watchRoom(); pushState();
+        }
+        function joinRoom(){
+            const code=document.getElementById('roomCode').value.trim();
+            if(!/^\d{6}$/.test(code)){ onlineStatus('방 코드 6자리를 넣으세요'); return; }
+            leaveRoom(true); roomCode=code; myColor='blue'; lastSeq=0;
+            roomRef=db.ref('janggiRooms/'+code);
+            roomRef.once('value').then(snap=>{
+                if(!snap.val() || !snap.val().host){ onlineStatus('없는 방이에요'); roomRef=null; myColor=null; return; }
+                roomRef.child('guest').set(myUid);
+                roomRef.child('guest').onDisconnect().remove();
+                initBoard(); drawBoard(); updateInfo(); watchRoom();
+            });
+        }
+        function leaveRoom(silent){
+            if(roomRef){ roomRef.off(); if(myColor) roomRef.child(myColor==='red'?'host':'guest').remove(); }
+            roomRef=null; myColor=null; roomCode=''; lastSeq=0;
+            if(!silent) onlineStatus('방에서 나왔어요');
+        }
         const canvas = document.getElementById('boardCanvas');
         const ctx = canvas.getContext('2d');
         
@@ -647,6 +720,7 @@
         // 클릭 이벤트 핸들러
         canvas.addEventListener('click', (e) => {
             if (gameState.isGameOver) return;
+            if (gameState.gameMode==='online' && (!roomRef || gameState.turn!==myColor)) return;
             
             const isAIRed = gameState.gameMode === 'ai';
             const isAIBlue = gameState.gameMode === 'ai_blue';
@@ -662,6 +736,7 @@
             
             if (gameState.selectedPos && gameState.validMoves.some(m => m[0] === row && m[1] === col)) {
                 movePiece(gameState.selectedPos[0], gameState.selectedPos[1], row, col);
+                if (gameState.gameMode==='online') pushState();
                 gameState.selectedPos = null;
                 gameState.validMoves = [];
                 drawBoard();
@@ -899,13 +974,16 @@
         
         function resetGame() {
             initBoard();
+            if (gameState.gameMode==='online' && roomRef) pushState();
             drawBoard();
             updateInfo();
             executeAIMove();
         }
         
         function setGameMode(mode) {
+            if (mode!=='online') leaveRoom(true);
             gameState.gameMode = mode;
+            document.getElementById('onlinePanel').style.display = mode==='online' ? 'block' : 'none';
             document.querySelectorAll('.mode-btn').forEach(btn => {
                 btn.classList.remove('active');
             });
