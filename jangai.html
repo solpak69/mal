@@ -406,8 +406,10 @@
             const cellWidth = maxWidth / 9;
             const cellHeight = cellWidth * 1.11; // 비율 조정
             
+            if (canvas.width === Math.round(maxWidth)) return; // 스크롤로 인한 resize는 무시
             canvas.width = maxWidth;
             canvas.height = cellHeight * 10;
+            if (gameState.board.length) drawBoard(); // 크기 바뀌면 캔버스가 지워지므로 다시 그린다
         }
         
         resizeCanvas();
